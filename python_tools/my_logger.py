@@ -1,17 +1,123 @@
 import logging
-from logging import Formatter
-import sys
-from copy import copy
-from logging.handlers import TimedRotatingFileHandler
-from datetime import datetime
 import os
+import re
+import sys
+import time
+from copy import copy
+from datetime import datetime
+from logging import Formatter
+from logging.handlers import TimedRotatingFileHandler
 
 from python_tools.i_o_utilities import create_files
 
 __all__ = ["MyLogger", "default_logger"]
 
 
-class TimestampedTimedRotatingFileHandler(TimedRotatingFileHandler):
+class SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
+    """Rotate a file on its timed schedule or when it reaches a size limit."""
+
+    SIZE_BACKUP_PATTERN = re.compile(r"size-\d+(?:-\d+)*")
+
+    def __init__(
+        self,
+        filename,
+        when="h",
+        interval=1,
+        backupCount=0,
+        encoding=None,
+        delay=False,
+        utc=False,
+        atTime=None,
+        maxBytes=0,
+    ):
+        if maxBytes < 0:
+            raise ValueError("maxBytes must be non-negative")
+        self.maxBytes = maxBytes
+        self._size_rollover = False
+        super().__init__(
+            filename, when, interval, backupCount, encoding, delay, utc, atTime
+        )
+
+    def shouldRollover(self, record):
+        self._size_rollover = False
+        if super().shouldRollover(record):
+            return True
+        if self.maxBytes <= 0:
+            return False
+        if self.stream is None:
+            self.stream = self._open()
+
+        current_size = os.path.getsize(self.baseFilename)
+        if current_size == 0:
+            return False
+        message = f"{self.format(record)}{self.terminator}"
+        message_size = len(message.encode(self.stream.encoding or "utf-8"))
+        if current_size + message_size >= self.maxBytes:
+            self._size_rollover = True
+            return True
+        return False
+
+    def rotation_filename(self, default_name):
+        if not self._size_rollover:
+            return super().rotation_filename(default_name)
+
+        candidate = f"{self.baseFilename}.size-{time.time_ns()}"
+        suffix = 0
+        while os.path.exists(candidate):
+            suffix += 1
+            candidate = f"{self.baseFilename}.size-{time.time_ns()}-{suffix}"
+        return candidate
+
+    def rotate(self, source, dest):
+        super().rotate(source, dest)
+        if self.maxBytes > 0 and os.path.exists(dest):
+            existing_backups = [
+                path for path in self._list_backup_files() if path != dest
+            ]
+            newest_mtime = max(
+                (os.stat(path).st_mtime_ns for path in existing_backups),
+                default=0,
+            )
+            destination_stat = os.stat(dest)
+            rotation_mtime = max(time.time_ns(), newest_mtime + 1)
+            os.utime(
+                dest,
+                ns=(destination_stat.st_atime_ns, rotation_mtime),
+            )
+
+    def getFilesToDelete(self):
+        if self.maxBytes <= 0:
+            return super().getFilesToDelete()
+
+        backups = self._list_backup_files()
+        if len(backups) <= self.backupCount:
+            return []
+        backups.sort(key=lambda path: (os.stat(path).st_mtime_ns, path))
+        return backups[: len(backups) - self.backupCount]
+
+    def _list_backup_files(self):
+        directory, basename = os.path.split(self.baseFilename)
+        prefix = basename + "."
+        backups = []
+        for filename in os.listdir(directory):
+            if not filename.startswith(prefix):
+                continue
+            suffix = filename[len(prefix) :]
+            if (
+                self.extMatch.fullmatch(suffix)
+                or self.SIZE_BACKUP_PATTERN.fullmatch(suffix)
+            ):
+                backups.append(os.path.join(directory, filename))
+        return backups
+
+    def doRollover(self):
+        try:
+            super().doRollover()
+        finally:
+            self._size_rollover = False
+
+
+class TimestampedTimedRotatingFileHandler(SizeAndTimedRotatingFileHandler):
     """
     A custom TimedRotatingFileHandler that adds timestamps to the base filename
     when the file is first written to.
@@ -27,11 +133,20 @@ class TimestampedTimedRotatingFileHandler(TimedRotatingFileHandler):
         delay=False,
         utc=False,
         atTime=None,
+        maxBytes=0,
     ):
         self._original_filename = filename
         self._timestamp_added = False
         super().__init__(
-            filename, when, interval, backupCount, encoding, delay, utc, atTime
+            filename,
+            when,
+            interval,
+            backupCount,
+            encoding,
+            delay,
+            utc,
+            atTime,
+            maxBytes,
         )
 
     def emit(self, record):
@@ -51,8 +166,15 @@ class TimestampedTimedRotatingFileHandler(TimedRotatingFileHandler):
         base_name, ext = os.path.splitext(self._original_filename)
         new_filename = f"{base_name}_{timestamp}{ext}"
 
-        # Update the handler's filename
+        if self.stream:
+            self.stream.close()
         self.baseFilename = os.path.abspath(new_filename)
+        if not self.delay:
+            self.stream = self._open()
+            rollover_time = os.stat(self.baseFilename).st_mtime
+        else:
+            rollover_time = time.time()
+        self.rolloverAt = self.computeRollover(int(rollover_time))
 
 
 class ColoredFormatter(Formatter):
@@ -131,19 +253,28 @@ class MyLogger:
         max_log_files=7,
         log_dir=None,
         timestamp=False,
+        max_log_megabytes=None,
     ):
         """
-        Add a handler for logging to std.out or file. If file handler, batch store log files by week.
+        Add a handler for logging to std.out or a rotating file.
 
         :param level: Logging level. Defaults to self.logger level.
         :param filename: If provided, add filehandler with filename, else add streamhandler.
         :param overwrite: Whether to overwrite log file on run.
-        :param rollover_interval: Number of days between log rotations.
-        :param rollover_type: Type of rollover interval (e.g., 'D' for days, 'S' for seconds). Defaults to days.
-        :param max_log_files: Maximum number of log files to keep.
+        :param rollover_interval: Number of units between time-based rotations.
+        :param rollover_type: Unit and schedule for time-based rotation; defaults to days.
+        :param max_log_files: Number of rotated backup files to retain.
+        :param max_log_megabytes: Optional active-file limit in units of 1024 ** 2 bytes.
         :param timestamp: Whether to add timestamp to filename when first written to.
         :return: MyLogger object.
         """
+        if max_log_megabytes is not None and max_log_megabytes <= 0:
+            raise ValueError("max_log_megabytes must be greater than zero")
+        max_bytes = (
+            max(1, int(max_log_megabytes * 1024 * 1024))
+            if max_log_megabytes is not None
+            else 0
+        )
         if isinstance(level, str):
             level = getattr(logging, level)
         else:
@@ -158,14 +289,21 @@ class MyLogger:
             if overwrite:
                 handler = logging.FileHandler(mode="w", filename=filename)
             else:
-                if rollover_interval == 7:
-                    rollover_type = "W0"  # Reset weekly log files on Monday
                 if timestamp:
                     handler = TimestampedTimedRotatingFileHandler(
                         filename,
                         when=rollover_type,
                         interval=rollover_interval,
                         backupCount=max_log_files,
+                        maxBytes=max_bytes,
+                    )
+                elif max_bytes > 0:
+                    handler = SizeAndTimedRotatingFileHandler(
+                        filename,
+                        when=rollover_type,
+                        interval=rollover_interval,
+                        backupCount=max_log_files,
+                        maxBytes=max_bytes,
                     )
                 else:
                     handler = TimedRotatingFileHandler(

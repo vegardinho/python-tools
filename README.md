@@ -73,9 +73,29 @@ Initialize object, add handlers and retrieve logger.
 
 ### Methods
 
-- add_handler(level="NOTSET", filename=None, overwrite=False, max_log_files=10)
+```python
+add_handler(
+    level=None,
+    filename=None,
+    write_to_file=False,
+    overwrite=False,
+    rollover_interval=7,
+    rollover_type="D",
+    max_log_files=7,
+    log_dir=None,
+    timestamp=False,
+    max_log_megabytes=None,
+)
+```
 - set_logger_level(new_level)
 - retrieve_logger()
+
+File handlers rotate at their configured time interval. For example,
+`rollover_interval=7` with `rollover_type="D"` means seven days, not seven
+weeks. Set `max_log_megabytes` to also rotate an active file when it reaches
+that size; the first of the time or size limits triggers rotation.
+`max_log_files` is the number of rotated backups retained in addition to the
+active file. Size rotation is disabled when `max_log_megabytes` is omitted.
 
 ### Example
 
