@@ -13,7 +13,7 @@ from python_tools.i_o_utilities import create_files
 __all__ = ["MyLogger", "default_logger"]
 
 
-class SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
+class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
     """Rotate a file on its timed schedule or when it reaches a size limit."""
 
     SIZE_BACKUP_PATTERN = re.compile(r"size-\d+(?:-\d+)*")
@@ -117,7 +117,7 @@ class SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
             self._size_rollover = False
 
 
-class TimestampedTimedRotatingFileHandler(SizeAndTimedRotatingFileHandler):
+class TimestampedTimedRotatingFileHandler(_SizeAndTimedRotatingFileHandler):
     """
     A custom TimedRotatingFileHandler that adds timestamps to the base filename
     when the file is first written to.
@@ -298,7 +298,7 @@ class MyLogger:
                         maxBytes=max_bytes,
                     )
                 elif max_bytes > 0:
-                    handler = SizeAndTimedRotatingFileHandler(
+                    handler = _SizeAndTimedRotatingFileHandler(
                         filename,
                         when=rollover_type,
                         interval=rollover_interval,
