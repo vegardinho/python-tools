@@ -16,7 +16,7 @@ __all__ = ["MyLogger", "default_logger"]
 class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
     """Rotate a file on its timed schedule or when it reaches a size limit."""
 
-    SIZE_BACKUP_PATTERN = re.compile(r"size-\d+(?:-\d+)*")
+    SIZE_BACKUP_PATTERN = re.compile(r"size-(\d+)(?:-\d+)*")
 
     def __init__(
         self,
@@ -37,6 +37,8 @@ class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
         super().__init__(
             filename, when, interval, backupCount, encoding, delay, utc, atTime
         )
+        if not getattr(self, "_defer_startup_cleanup", False):
+            self._enforce_backup_limit()
 
     def shouldRollover(self, record):
         self._size_rollover = False
@@ -61,12 +63,7 @@ class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
         if not self._size_rollover:
             return super().rotation_filename(default_name)
 
-        candidate = f"{self.baseFilename}.size-{time.time_ns()}"
-        suffix = 0
-        while os.path.exists(candidate):
-            suffix += 1
-            candidate = f"{self.baseFilename}.size-{time.time_ns()}-{suffix}"
-        return candidate
+        return self._unused_backup_name(self._formatted_time_suffix(time.time()))
 
     def rotate(self, source, dest):
         super().rotate(source, dest)
@@ -86,14 +83,10 @@ class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
             )
 
     def getFilesToDelete(self):
-        if self.maxBytes <= 0:
-            return super().getFilesToDelete()
-
         backups = self._list_backup_files()
-        if len(backups) <= self.backupCount:
-            return []
         backups.sort(key=lambda path: (os.stat(path).st_mtime_ns, path))
-        return backups[: len(backups) - self.backupCount]
+        excess_count = max(0, len(backups) - self.backupCount)
+        return backups[:excess_count]
 
     def _list_backup_files(self):
         directory, basename = os.path.split(self.baseFilename)
@@ -104,17 +97,60 @@ class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
                 continue
             suffix = filename[len(prefix) :]
             if (
-                self.extMatch.fullmatch(suffix)
+                self._is_date_backup_suffix(suffix)
                 or self.SIZE_BACKUP_PATTERN.fullmatch(suffix)
             ):
                 backups.append(os.path.join(directory, filename))
         return backups
+
+    def _is_date_backup_suffix(self, suffix):
+        if self.extMatch.fullmatch(suffix):
+            return True
+        date_suffix, separator, collision_suffix = suffix.rpartition(".")
+        return bool(
+            separator
+            and collision_suffix.isdigit()
+            and self.extMatch.fullmatch(date_suffix)
+        )
+
+    def _formatted_time_suffix(self, timestamp):
+        time_tuple = time.gmtime(timestamp) if self.utc else time.localtime(timestamp)
+        return time.strftime(self.suffix, time_tuple)
+
+    def _unused_backup_name(self, date_suffix):
+        candidate = f"{self.baseFilename}.{date_suffix}"
+        collision = 0
+        while os.path.lexists(candidate):
+            collision += 1
+            candidate = f"{self.baseFilename}.{date_suffix}.{collision}"
+        return candidate
+
+    def _enforce_backup_limit(self):
+        directory = os.path.dirname(self.baseFilename)
+        if not os.path.isdir(directory):
+            return
+
+        backups = self._list_backup_files()
+        backups.sort(key=lambda path: (os.stat(path).st_mtime_ns, path))
+        excess_count = max(0, len(backups) - self.backupCount)
+        for path in backups[:excess_count]:
+            os.remove(path)
+
+        for path in backups[excess_count:]:
+            basename = os.path.basename(path)
+            suffix = basename[len(os.path.basename(self.baseFilename)) + 1 :]
+            match = self.SIZE_BACKUP_PATTERN.fullmatch(suffix)
+            if match:
+                timestamp = int(match.group(1)) // 1_000_000_000
+                date_suffix = self._formatted_time_suffix(timestamp)
+                os.rename(path, self._unused_backup_name(date_suffix))
 
     def doRollover(self):
         try:
             super().doRollover()
         finally:
             self._size_rollover = False
+        self._enforce_backup_limit()
 
 
 class TimestampedTimedRotatingFileHandler(_SizeAndTimedRotatingFileHandler):
@@ -137,6 +173,7 @@ class TimestampedTimedRotatingFileHandler(_SizeAndTimedRotatingFileHandler):
     ):
         self._original_filename = filename
         self._timestamp_added = False
+        self._defer_startup_cleanup = True
         super().__init__(
             filename,
             when,
@@ -175,6 +212,7 @@ class TimestampedTimedRotatingFileHandler(_SizeAndTimedRotatingFileHandler):
         else:
             rollover_time = time.time()
         self.rolloverAt = self.computeRollover(int(rollover_time))
+        self._enforce_backup_limit()
 
 
 class ColoredFormatter(Formatter):
@@ -306,11 +344,12 @@ class MyLogger:
                         maxBytes=max_bytes,
                     )
                 else:
-                    handler = TimedRotatingFileHandler(
+                    handler = _SizeAndTimedRotatingFileHandler(
                         filename,
                         when=rollover_type,
                         interval=rollover_interval,
                         backupCount=max_log_files,
+                        maxBytes=max_bytes,
                     )
         else:
             handler = logging.StreamHandler(sys.stdout)

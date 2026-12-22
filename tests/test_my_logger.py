@@ -185,14 +185,153 @@ def test_size_and_time_rotation_share_the_backup_limit(tmp_path, monkeypatch):
         retained_logs = [path.read_text(encoding="utf-8") for path in backups]
         retained_logs.append(log_path.read_text(encoding="utf-8"))
         retained_content = "\n".join(retained_logs)
-        time_backups = [path for path in backups if ".size-" not in path.name]
 
         assert len(backups) == 2
-        assert len(time_backups) == 1
+        assert all(path.name.startswith("size.log.2025-01-07") for path in backups)
         assert "event-5" in retained_content
         assert "event-6" in retained_content
         assert "event-7" in retained_content
         assert "event-0" not in retained_content
+    finally:
+        logger_obj.logger.removeHandler(handler)
+        handler.close()
+
+
+def test_size_rotation_uses_date_names_with_suffixes_for_collisions(
+    tmp_path, monkeypatch
+):
+    log_path = tmp_path / "date-named.log"
+    initial_time = time.mktime((2025, 1, 7, 12, 0, 0, 0, 0, -1))
+    monkeypatch.setattr("logging.handlers.time.time", lambda: initial_time)
+    logger_obj = MyLogger(logger_name=f"test-date-named-rotation-{tmp_path.name}")
+    logger_obj.add_handler(
+        level="INFO",
+        filename=str(log_path),
+        max_log_megabytes=0.001,
+        max_log_files=3,
+    )
+    handler = logger_obj.logger.handlers[0]
+    logger = logger_obj.retrieve_logger()
+
+    try:
+        for index in range(3):
+            logger.info("event-%d %s", index, "x" * 600)
+            handler.flush()
+
+        backups = sorted(path.name for path in tmp_path.glob("date-named.log.*"))
+
+        assert backups == [
+            "date-named.log.2025-01-07",
+            "date-named.log.2025-01-07.1",
+        ]
+    finally:
+        logger_obj.logger.removeHandler(handler)
+        handler.close()
+
+
+def test_startup_migrates_retained_legacy_backups_and_prunes_oldest(tmp_path):
+    log_path = tmp_path / "startup.log"
+    log_path.touch()
+    oldest_backup = tmp_path / "startup.log.2025-01-01"
+    oldest_backup.write_text("oldest", encoding="utf-8")
+    oldest_time = time.mktime((2025, 1, 1, 12, 0, 0, 0, 0, -1))
+    os.utime(oldest_backup, (oldest_time, oldest_time))
+    first_legacy_time = time.mktime((2025, 1, 7, 12, 0, 0, 0, 0, -1))
+    second_legacy_time = first_legacy_time + 60
+    first_legacy = tmp_path / f"startup.log.size-{int(first_legacy_time * 1e9)}"
+    second_legacy = tmp_path / f"startup.log.size-{int(second_legacy_time * 1e9)}"
+    first_legacy.write_text("first legacy", encoding="utf-8")
+    second_legacy.write_text("second legacy", encoding="utf-8")
+    os.utime(first_legacy, (first_legacy_time, first_legacy_time))
+    os.utime(second_legacy, (second_legacy_time, second_legacy_time))
+    other_handler_backup = tmp_path / "other.log.size-123"
+    other_handler_backup.write_text("other handler", encoding="utf-8")
+    unrelated_file = tmp_path / "startup.log.notes"
+    unrelated_file.write_text("unrelated", encoding="utf-8")
+
+    logger_obj = MyLogger(logger_name=f"test-startup-retention-{tmp_path.name}")
+    logger_obj.add_handler(
+        level="INFO",
+        filename=str(log_path),
+        max_log_megabytes=1,
+        max_log_files=2,
+    )
+    handler = logger_obj.logger.handlers[0]
+
+    try:
+        backups = sorted(path.name for path in tmp_path.glob("startup.log.2025-*"))
+
+        assert not oldest_backup.exists()
+        assert backups == [
+            "startup.log.2025-01-07",
+            "startup.log.2025-01-07.1",
+        ]
+        assert (tmp_path / backups[0]).read_text(encoding="utf-8") == "first legacy"
+        assert (tmp_path / backups[1]).read_text(encoding="utf-8") == "second legacy"
+        assert not first_legacy.exists()
+        assert not second_legacy.exists()
+        assert other_handler_backup.read_text(encoding="utf-8") == "other handler"
+        assert unrelated_file.read_text(encoding="utf-8") == "unrelated"
+    finally:
+        logger_obj.logger.removeHandler(handler)
+        handler.close()
+
+
+def test_startup_prunes_date_backups_without_a_size_limit(tmp_path):
+    log_path = tmp_path / "timed-only.log"
+    log_path.touch()
+    backups = [
+        tmp_path / f"timed-only.log.2025-01-0{day}"
+        for day in range(1, 4)
+    ]
+    for day, backup in enumerate(backups, start=1):
+        backup.write_text(f"day {day}", encoding="utf-8")
+        timestamp = time.mktime((2025, 1, day, 12, 0, 0, 0, 0, -1))
+        os.utime(backup, (timestamp, timestamp))
+
+    logger_obj = MyLogger(logger_name=f"test-timed-startup-retention-{tmp_path.name}")
+    logger_obj.add_handler(
+        level="INFO",
+        filename=str(log_path),
+        max_log_files=1,
+    )
+    handler = logger_obj.logger.handlers[0]
+
+    try:
+        retained_backups = list(tmp_path.glob("timed-only.log.2025-*"))
+
+        assert retained_backups == [backups[-1]]
+        assert retained_backups[0].read_text(encoding="utf-8") == "day 3"
+        assert log_path.exists()
+    finally:
+        logger_obj.logger.removeHandler(handler)
+        handler.close()
+
+
+def test_oversized_record_is_preserved_in_rotated_backup(tmp_path):
+    log_path = tmp_path / "oversized.log"
+    logger_obj = MyLogger(logger_name=f"test-oversized-record-{tmp_path.name}")
+    logger_obj.add_handler(
+        level="INFO",
+        filename=str(log_path),
+        max_log_megabytes=0.001,
+        max_log_files=1,
+    )
+    handler = logger_obj.logger.handlers[0]
+    logger = logger_obj.retrieve_logger()
+    oversized_message = "x" * 3000
+
+    try:
+        logger.info(oversized_message)
+        handler.flush()
+        logger.info("next record")
+        handler.flush()
+
+        backups = list(tmp_path.glob("oversized.log.*"))
+
+        assert len(backups) == 1
+        assert oversized_message in backups[0].read_text(encoding="utf-8")
+        assert "next record" in log_path.read_text(encoding="utf-8")
     finally:
         logger_obj.logger.removeHandler(handler)
         handler.close()
@@ -246,10 +385,11 @@ def test_timestamped_size_rotation_preserves_the_active_filename(tmp_path):
         logger.info("second-record %s", "y" * 600)
         handler.flush()
 
-        backups = list(tmp_path.glob(f"{Path(active_path).name}.size-*"))
+        backups = list(tmp_path.glob(f"{Path(active_path).name}.*"))
         active_content = Path(active_path).read_text(encoding="utf-8")
 
         assert len(backups) == 1
+        assert ".size-" not in backups[0].name
         assert "first-record" in backups[0].read_text(encoding="utf-8")
         assert "second-record" in active_content
     finally:
