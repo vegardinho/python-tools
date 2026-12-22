@@ -234,16 +234,18 @@ def test_startup_migrates_retained_legacy_backups_and_prunes_oldest(tmp_path):
     log_path.touch()
     oldest_backup = tmp_path / "startup.log.2025-01-01"
     oldest_backup.write_text("oldest", encoding="utf-8")
-    oldest_time = time.mktime((2025, 1, 1, 12, 0, 0, 0, 0, -1))
+    oldest_time = time.mktime((2025, 1, 10, 12, 0, 0, 0, 0, -1))
     os.utime(oldest_backup, (oldest_time, oldest_time))
-    first_legacy_time = time.mktime((2025, 1, 7, 12, 0, 0, 0, 0, -1))
-    second_legacy_time = first_legacy_time + 60
-    first_legacy = tmp_path / f"startup.log.size-{int(first_legacy_time * 1e9)}"
-    second_legacy = tmp_path / f"startup.log.size-{int(second_legacy_time * 1e9)}"
+    first_legacy_timestamp = time.mktime((2025, 1, 7, 12, 0, 0, 0, 0, -1))
+    second_legacy_timestamp = first_legacy_timestamp + 60
+    first_legacy = tmp_path / f"startup.log.size-{int(first_legacy_timestamp * 1e9)}"
+    second_legacy = tmp_path / f"startup.log.size-{int(second_legacy_timestamp * 1e9)}"
     first_legacy.write_text("first legacy", encoding="utf-8")
     second_legacy.write_text("second legacy", encoding="utf-8")
-    os.utime(first_legacy, (first_legacy_time, first_legacy_time))
-    os.utime(second_legacy, (second_legacy_time, second_legacy_time))
+    first_legacy_mtime = time.mktime((2025, 1, 2, 12, 0, 0, 0, 0, -1))
+    second_legacy_mtime = time.mktime((2025, 1, 3, 12, 0, 0, 0, 0, -1))
+    os.utime(first_legacy, (first_legacy_mtime, first_legacy_mtime))
+    os.utime(second_legacy, (second_legacy_mtime, second_legacy_mtime))
     other_handler_backup = tmp_path / "other.log.size-123"
     other_handler_backup.write_text("other handler", encoding="utf-8")
     unrelated_file = tmp_path / "startup.log.notes"
@@ -286,7 +288,7 @@ def test_startup_prunes_date_backups_without_a_size_limit(tmp_path):
     ]
     for day, backup in enumerate(backups, start=1):
         backup.write_text(f"day {day}", encoding="utf-8")
-        timestamp = time.mktime((2025, 1, day, 12, 0, 0, 0, 0, -1))
+        timestamp = time.mktime((2025, 1, 4 - day, 12, 0, 0, 0, 0, -1))
         os.utime(backup, (timestamp, timestamp))
 
     logger_obj = MyLogger(logger_name=f"test-timed-startup-retention-{tmp_path.name}")

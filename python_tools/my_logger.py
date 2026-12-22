@@ -83,8 +83,7 @@ class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
             )
 
     def getFilesToDelete(self):
-        backups = self._list_backup_files()
-        backups.sort(key=lambda path: (os.stat(path).st_mtime_ns, path))
+        backups = self._ordered_backup_files()
         excess_count = max(0, len(backups) - self.backupCount)
         return backups[:excess_count]
 
@@ -113,6 +112,25 @@ class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
             and self.extMatch.fullmatch(date_suffix)
         )
 
+    def _backup_sort_key(self, path):
+        basename = os.path.basename(path)
+        suffix = basename[len(os.path.basename(self.baseFilename)) + 1 :]
+        legacy_match = self.SIZE_BACKUP_PATTERN.fullmatch(suffix)
+        if legacy_match:
+            timestamp_ns = int(legacy_match.group(1))
+            timestamp = timestamp_ns // 1_000_000_000
+            return self._formatted_time_suffix(timestamp), timestamp_ns, path
+
+        date_suffix = suffix
+        if not self.extMatch.fullmatch(suffix):
+            date_suffix = suffix.rpartition(".")[0]
+        return date_suffix, os.stat(path).st_mtime_ns, path
+
+    def _ordered_backup_files(self):
+        backups = self._list_backup_files()
+        backups.sort(key=self._backup_sort_key)
+        return backups
+
     def _formatted_time_suffix(self, timestamp):
         time_tuple = time.gmtime(timestamp) if self.utc else time.localtime(timestamp)
         return time.strftime(self.suffix, time_tuple)
@@ -130,8 +148,7 @@ class _SizeAndTimedRotatingFileHandler(TimedRotatingFileHandler):
         if not os.path.isdir(directory):
             return
 
-        backups = self._list_backup_files()
-        backups.sort(key=lambda path: (os.stat(path).st_mtime_ns, path))
+        backups = self._ordered_backup_files()
         excess_count = max(0, len(backups) - self.backupCount)
         for path in backups[:excess_count]:
             os.remove(path)
