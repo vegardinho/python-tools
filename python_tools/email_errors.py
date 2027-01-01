@@ -61,6 +61,8 @@ def email_errors(
             else:
                 log.info("Exception provided, logging error and checking if email should be sent.")
                 dates["error"].append(NOW.format())
+                # Save right away, so the error is kept even if no email can be sent.
+                _save_history(fp, dates)
 
                 next_send_limit = SEND_INTERVALS[
                     -1
@@ -99,9 +101,8 @@ def email_errors(
                         log.info("Email sent. Appending to list.")
                         dates["error_sent"].append(NOW.format())
                     except Exception as e:
-                        # Exit before marking as send if error on send. Make sure fp is not corrupted.
+                        # Exit before marking as sent. The error itself is already saved.
                         log.error(f"Could not send email. Error:{e}")
-                        fp.close()
                         exit(1)
                 else:
                     log.warning("Limit not exceed for new error email. Skipping send.")
@@ -110,18 +111,25 @@ def email_errors(
                         f"Next error email will be sent in {days_until_next_send} day(s)."
                     )
 
-            fp.seek(0)
-            fp.truncate()  # Truncate the file to remove any leftover data
             log.info("Dumping updated dates to json")
-            json.dump(dates, fp)
+            _save_history(fp, dates)
+        except NoInternetError as e:
+            # Must come before OSError, which NoInternetError is a subclass of.
+            log.error(f"Could not send email due to no internet connection. Exiting with code 0 to avoid cronjob send. Error: {e}")
+            exit(0)
         except (FileNotFoundError, PermissionError, IsADirectoryError, OSError) as e:
             log.error(f"Could not read or process the file. Error: {e}")
             fp.seek(0)
             fp.truncate()  # Clear the file contents
             raise IOError("Could not read or process the file.") from e
-        except NoInternetError as e:
-            log.error(f"Could not send email due to no internet connection. Exiting with code 0 to avoid cronjob send. Error: {e}")
-            exit(0)
+
+
+def _save_history(fp, dates):
+    """Replace the contents of the open history file with ``dates``."""
+    fp.seek(0)
+    fp.truncate()
+    json.dump(dates, fp)
+    fp.flush()
 
 
 def has_internet(host="1.1.1.1", port=53, timeout=2):

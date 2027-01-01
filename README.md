@@ -27,6 +27,23 @@ email_errors(error, "me@example.com", password=os.environ["EMAIL_PASSWORD"])
 `python_tools` does not read `.env` itself, and there is no Keychain or
 password-file lookup. Without a password, `mail` raises `PasswordNotExists`.
 
+## Error history
+
+`email_errors` keeps every failed run and every email it sent in
+`history_file`, and uses the sent emails to space out the next ones. A failed
+run is always recorded, but an email is only recorded once it has been sent:
+
+| Failed run | Error recorded | Email recorded | Exit |
+| --- | --- | --- | --- |
+| Email sent | yes | yes | returns to the caller |
+| Next email not due yet | yes | no | returns to the caller |
+| No internet | yes | no | code 0 |
+| Online, but sending failed | yes | no | code 1 |
+
+An email that could not be sent does not delay the next one: the next failed
+run tries again if an email is due. Calling `email_errors` with `None` after a
+successful run clears the history.
+
 ## Testing
 
 The tests are in `tests/` and use `pytest`. This project uses
@@ -46,6 +63,7 @@ The suite tests:
 - Pushover credential validation and HTTP requests
 - email password requirement and delegation
 - error-history reset and throttled failure recording
+- error history when offline or when sending fails
 - basic scraper URL validation
 
 Scraper tests are skipped when the optional scraper dependencies are not
