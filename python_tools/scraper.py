@@ -325,6 +325,7 @@ class Scraper(ABC):
                 history_file="./data/error_email.json",
                 log_file=self.log_file,
                 logger=self.logger,
+                password=self.email_password,
             )
         except Exception as exc:
             self.logger.error(f"Error sending error email: {exc}")

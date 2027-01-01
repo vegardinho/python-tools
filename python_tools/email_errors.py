@@ -134,14 +134,3 @@ def has_internet(host="1.1.1.1", port=53, timeout=2):
         return True
     except socket.error:
         return False
-
-if __name__ == "__main__":
-    # Test use case
-    email_errors(
-        None,
-        "landsverk.vegard@gmail.com",
-        history_file="./data/error_email.json",
-        log_file="./send.history",
-    )
-    # notify.mail('landsverk.vegard@gmail.com', 'Test', 'Vi sender files',
-    #             files=['/Users/vegardlandsverk/Downloads/unnamed.png'])

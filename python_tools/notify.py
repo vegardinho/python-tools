@@ -104,16 +104,3 @@ def mail(
     except Exception as e:
         logger.error(f"Failed to send email: {e}")
         raise e
-
-
-if __name__ == "__main__":
-    text = 'Test med html:\n<a href="http://example.com/">word</a>'
-    # push_notification(text, secrets_file="./input/secrets.yaml")
-    mail(
-        "landsverk.vegard@gmail.com",
-        "Test email",
-        text,
-        "landsverk.vegard@gmail.com",
-        html=True,
-        password=os.environ.get("EMAIL_PASSWORD"),
-    )

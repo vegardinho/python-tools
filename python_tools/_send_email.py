@@ -60,13 +60,3 @@ def send_email(
     ) as server:
         server.login(sender_email, password)
         server.sendmail(sender_email, receiver_email, message.as_string())
-
-
-if __name__ == "__main__":
-    text = """Hei,
-    Her var det jaggu no tekst, ja"
-    
-
-    Snakkas!"""
-    sub = "Hilsen fra Mons"
-    send_email("webansvarlig@skienok.no", sub, text, "~/Downloads/Pipfile")
