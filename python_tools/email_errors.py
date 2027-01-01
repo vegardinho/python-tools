@@ -27,6 +27,8 @@ def email_errors(
     logger=None,
     log_file=None,
     pwd_file=None,
+    keychain_name=None,
+    password=None,
 ):
     log_file_path = []
     if log_file:
@@ -90,6 +92,10 @@ def email_errors(
                         }
                         if pwd_file is not None:
                             mail_kwargs["pwd_file"] = pwd_file
+                        if keychain_name is not None:
+                            mail_kwargs["keychain_name"] = keychain_name
+                        if password is not None:
+                            mail_kwargs["password"] = password
                         notify.mail(
                             email,
                             "Feil under kjøring av skript",

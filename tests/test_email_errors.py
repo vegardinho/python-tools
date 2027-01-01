@@ -71,20 +71,19 @@ def test_email_errors_records_failure_without_sending_when_throttled(
     tmp_path, monkeypatch
 ):
     history = tmp_path / "history.json"
+    now = arrow.get("2026-11-03T00:00:00+00:00")
+    sent = [now.shift(days=-days).format() for days in (33, 19, 1)]
     history.write_text(
-        json.dumps(
-            {
-                "error": [],
-                "error_sent": [
-                    "2026-10-01T00:00:00",
-                    "2026-10-15T00:00:00",
-                    "2026-11-02T00:00:00",
-                ],
-            }
-        ),
+        json.dumps({"error": [], "error_sent": sent}),
         encoding="utf-8",
     )
+    monkeypatch.setattr(email_errors, "NOW", now)
     monkeypatch.setattr(email_errors, "has_internet", lambda: True)
+    monkeypatch.setattr(
+        email_errors.notify,
+        "mail",
+        lambda *args, **kwargs: pytest.fail("a throttled error must not send"),
+    )
 
     logger = RecordingLogger()
     email_errors.email_errors(
@@ -96,11 +95,7 @@ def test_email_errors_records_failure_without_sending_when_throttled(
 
     data = json.loads(history.read_text(encoding="utf-8"))
     assert len(data["error"]) == 1
-    assert data["error_sent"] == [
-        "2026-10-01T00:00:00",
-        "2026-10-15T00:00:00",
-        "2026-11-02T00:00:00",
-    ]
+    assert data["error_sent"] == sent
     assert (
         "warning",
         "Next error email will be sent in 3 day(s).",

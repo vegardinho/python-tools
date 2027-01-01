@@ -77,6 +77,32 @@ def push_notification(
         logger.info("Pushover notification sent successfully")
 
 
+def _email_password(sender_email, pwd_file, keychain_name):
+    """
+    Return the sender's password. On macOS a named Keychain item is used when
+    given; otherwise the password is read from `pwd_file`.
+    """
+    # Keychain lookup must never run without a name: macOS terminates the
+    # process instead of raising an exception.
+    if os_syst == "Darwin" and keychain_name:
+        password = keyring.get_password(keychain_name, sender_email)
+        if not password:
+            raise PasswordNotExists(
+                f"No Keychain item '{keychain_name}' for account '{sender_email}'"
+            )
+        return password
+
+    pwd_file = os.path.expanduser(pwd_file)
+    if os.path.exists(pwd_file):
+        with open(pwd_file, "r") as file:
+            return file.read()
+
+    raise PasswordNotExists(
+        "Password for email sending not found. Add a password file or, on "
+        "macOS, provide a Keychain item name"
+    )
+
+
 def mail(
     recipient,
     subj,
@@ -86,22 +112,14 @@ def mail(
     html=False,
     pwd_file='./.email_pwd',
     keychain_name=None,
+    password=None,
 ):
     logger.info("Starting mail function")
     if files is None:
         files = []
 
-    pwd_file = os.path.expanduser(pwd_file)
-    if os.path.exists(pwd_file):
-        with open(pwd_file, "r") as file:
-            password = file.read()
-    elif os_syst == "Darwin":  # Macos
-        try:
-            password = keyring.get_password(keychain_name, sender_email)
-        except Exception as e:
-                logger.error(f"Failed to retrieve password from keyring: {e}")
-    else:
-        raise PasswordNotExists("Password for email sending not found. Please add password file or use MacOS keychain")
+    # A password passed by the caller wins over Keychain and password file.
+    password = password or _email_password(sender_email, pwd_file, keychain_name)
 
     try:
         _send_email.send_email(
