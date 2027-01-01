@@ -9,7 +9,6 @@ mechanicalsoup = "*"
 requests = "*"
 pathlib = "*"
 pyshorteners = "*"
-keyring = "*"
 
 [dev-packages]
 

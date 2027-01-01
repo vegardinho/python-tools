@@ -26,8 +26,6 @@ def email_errors(
     history_file="error_email.json",
     logger=None,
     log_file=None,
-    pwd_file=None,
-    keychain_name=None,
     password=None,
 ):
     log_file_path = []
@@ -90,10 +88,6 @@ def email_errors(
                             "sender_email": email,
                             "files": log_file_path,
                         }
-                        if pwd_file is not None:
-                            mail_kwargs["pwd_file"] = pwd_file
-                        if keychain_name is not None:
-                            mail_kwargs["keychain_name"] = keychain_name
                         if password is not None:
                             mail_kwargs["password"] = password
                         notify.mail(

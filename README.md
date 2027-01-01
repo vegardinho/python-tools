@@ -14,6 +14,19 @@ The supported public modules and symbols are explicitly listed in each
 module's `__all__`. The SMTP transport is internal (`python_tools._send_email`)
 and should be accessed through `python_tools.notify.mail`.
 
+## Email password
+
+`notify.mail` and `email_errors` only use the password passed as `password`.
+Keep it in the calling project's `.env` file (ignored by git), load it there,
+and pass it on:
+
+```python
+email_errors(error, "me@example.com", password=os.environ["EMAIL_PASSWORD"])
+```
+
+`python_tools` does not read `.env` itself, and there is no Keychain or
+password-file lookup. Without a password, `mail` raises `PasswordNotExists`.
+
 ## Testing
 
 The tests are in `tests/` and use `pytest`. This project uses
@@ -31,7 +44,7 @@ The suite tests:
 - logger formatting, handler setup, file output, and timestamped rotation
 - SMTP message creation, HTML content, attachments, and missing files
 - Pushover credential validation and HTTP requests
-- email password lookup and delegation
+- email password requirement and delegation
 - error-history reset and throttled failure recording
 - basic scraper URL validation
 

@@ -177,7 +177,7 @@ def test_email_errors_reuses_final_interval_after_configured_intervals(
     assert len(calls) == 1
 
 
-def test_email_errors_passes_custom_password_file_to_mail(
+def test_email_errors_passes_password_to_mail(
     tmp_path, monkeypatch
 ):
     history = tmp_path / "history.json"
@@ -194,7 +194,7 @@ def test_email_errors_passes_custom_password_file_to_mail(
         "to@example.test",
         history_file=str(history),
         logger=RecordingLogger(),
-        pwd_file="config/.email_pwd",
+        password="secret",
     )
 
-    assert calls[0][1]["pwd_file"] == "config/.email_pwd"
+    assert calls[0][1]["password"] == "secret"
