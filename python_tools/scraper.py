@@ -68,7 +68,7 @@ class Scraper(ABC):
         pushover_user_key: Optional[str] = None,
         pushover_token: Optional[str] = None,
         email_notifications: bool = True,
-        email_pwd_file: str = None,
+        email_password: Optional[str] = None,
         include_changes: bool = True,
     ):
         # TODO Extract log file from logger, and send these in error email
@@ -87,7 +87,7 @@ class Scraper(ABC):
         self.pushover_user_key = pushover_user_key
         self.pushover_token = pushover_token
         self.email_notifications = email_notifications
-        self.email_pwd_file = email_pwd_file
+        self.email_password = email_password
         self.include_changes = include_changes
 
     def _is_valid_url(self, url: str) -> bool:
@@ -272,7 +272,7 @@ class Scraper(ABC):
                 notify_text,
                 sender_email=self.email,
                 html=self.email_html,
-                pwd_file=self.email_pwd_file,
+                password=self.email_password,
             )
         if self.history_file:
             self._write_with_timestamp(archive_links, self.history_file)
@@ -325,6 +325,7 @@ class Scraper(ABC):
                 history_file="./data/error_email.json",
                 log_file=self.log_file,
                 logger=self.logger,
+                password=self.email_password,
             )
         except Exception as exc:
             self.logger.error(f"Error sending error email: {exc}")

@@ -26,8 +26,6 @@ def email_errors(
     history_file="error_email.json",
     logger=None,
     log_file=None,
-    pwd_file=None,
-    keychain_name=None,
     password=None,
 ):
     log_file_path = []
@@ -90,10 +88,6 @@ def email_errors(
                             "sender_email": email,
                             "files": log_file_path,
                         }
-                        if pwd_file is not None:
-                            mail_kwargs["pwd_file"] = pwd_file
-                        if keychain_name is not None:
-                            mail_kwargs["keychain_name"] = keychain_name
                         if password is not None:
                             mail_kwargs["password"] = password
                         notify.mail(
@@ -140,14 +134,3 @@ def has_internet(host="1.1.1.1", port=53, timeout=2):
         return True
     except socket.error:
         return False
-
-if __name__ == "__main__":
-    # Test use case
-    email_errors(
-        None,
-        "landsverk.vegard@gmail.com",
-        history_file="./data/error_email.json",
-        log_file="./send.history",
-    )
-    # notify.mail('landsverk.vegard@gmail.com', 'Test', 'Vi sender files',
-    #             files=['/Users/vegardlandsverk/Downloads/unnamed.png'])
