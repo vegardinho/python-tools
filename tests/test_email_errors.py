@@ -198,3 +198,84 @@ def test_email_errors_passes_password_to_mail(
     )
 
     assert calls[0][1]["password"] == "secret"
+
+
+def _fail(history, logger=None):
+    email_errors.email_errors(
+        RuntimeError("failed"),
+        "to@example.test",
+        history_file=str(history),
+        logger=logger or RecordingLogger(),
+    )
+
+
+def _fail_to_send(*args, **kwargs):
+    raise OSError("smtp failed")
+
+
+@pytest.mark.parametrize("earlier_runs", [0, 1])
+@pytest.mark.parametrize(
+    ("online", "exit_code"),
+    [(False, 0), (True, 1)],
+    ids=["offline", "sending-fails"],
+)
+def test_email_errors_records_error_but_no_email_when_it_cannot_send(
+    tmp_path, monkeypatch, online, exit_code, earlier_runs
+):
+    history = tmp_path / "history.json"
+    now = arrow.get("2026-11-03T00:00:00+00:00")
+    earlier = [now.shift(days=-3).format()] * earlier_runs
+    if earlier:
+        history.write_text(
+            json.dumps({"error": earlier, "error_sent": earlier}),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(email_errors, "NOW", now)
+    monkeypatch.setattr(email_errors, "has_internet", lambda: online)
+    monkeypatch.setattr(email_errors.notify, "mail", _fail_to_send)
+
+    with pytest.raises(SystemExit) as exit_info:
+        _fail(history)
+
+    assert exit_info.value.code == exit_code
+    assert json.loads(history.read_text(encoding="utf-8")) == {
+        "error": earlier + [now.format()],
+        "error_sent": earlier,
+    }
+
+
+def test_email_errors_sends_when_back_online_after_offline_failure(
+    tmp_path, monkeypatch
+):
+    """Crash and email, crash offline, then crash online once an email is due."""
+    history = tmp_path / "history.json"
+    start = arrow.get("2026-11-03T00:00:00+00:00")
+    bodies = []
+    monkeypatch.setattr(
+        email_errors.notify,
+        "mail",
+        lambda recipient, subject, body, **kwargs: bodies.append(body),
+    )
+
+    monkeypatch.setattr(email_errors, "NOW", start)
+    monkeypatch.setattr(email_errors, "has_internet", lambda: True)
+    _fail(history)
+
+    monkeypatch.setattr(email_errors, "NOW", start.shift(days=1))
+    monkeypatch.setattr(email_errors, "has_internet", lambda: False)
+    with pytest.raises(SystemExit):
+        _fail(history)
+    assert len(bodies) == 1
+
+    monkeypatch.setattr(email_errors, "NOW", start.shift(days=1, hours=1))
+    monkeypatch.setattr(email_errors, "has_internet", lambda: True)
+    _fail(history)
+
+    assert len(bodies) == 2
+    assert "Antall feilkjøringer siden nullstilling: 3." in bodies[1]
+    data = json.loads(history.read_text(encoding="utf-8"))
+    assert len(data["error"]) == 3
+    assert data["error_sent"] == [
+        start.format(),
+        start.shift(days=1, hours=1).format(),
+    ]
